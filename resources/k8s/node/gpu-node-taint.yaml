@@ -1,0 +1,54 @@
+# GPU Node Taint — prevents non-GPU pods from being scheduled onto GPU nodes.
+#
+# This is NOT a standard kubectl-apply manifest. Node taints must be applied
+# imperatively with kubectl taint (or via your node group / cloud provider config).
+#
+# Usage (run once per GPU node, or add to your node group bootstrap script):
+#
+#   kubectl taint nodes <node-name> sku=gpu:NoSchedule
+#
+# To remove the taint:
+#
+#   kubectl taint nodes <node-name> sku=gpu:NoSchedule-
+#
+# Verify taints on a node:
+#
+#   kubectl describe node <node-name> | grep -A5 Taints
+#
+# ---- Node label (required for nodeSelector in the pipeline) ----------------
+#
+# GPU nodes must carry the label that the pipeline's add_node_selector_constraint
+# targets. Apply it alongside the taint:
+#
+#   kubectl label nodes <node-name> agentpool=gpu-nodepool
+#
+# Verify:
+#
+#   kubectl get nodes --show-labels | grep gpu-nodepool
+#
+# ---- Cloud-managed node groups ---------------------------------------------
+#
+# If you are using a managed Kubernetes service, configure the taint and label
+# at the node group level instead of per-node:
+#
+#   AWS EKS (eksctl):
+#     taints:
+#       - key: sku
+#         value: gpu
+#         effect: NoSchedule
+#     labels:
+#       agentpool: gpu-nodepool
+#
+#   Azure AKS (az CLI):
+#     az aks nodepool add \
+#       --resource-group <rg> --cluster-name <cluster> --name gpunodepool \
+#       --node-taints sku=gpu:NoSchedule \
+#       --labels agentpool=gpu-nodepool \
+#       --node-vm-size Standard_NC6s_v3
+#
+#   GKE:
+#     gcloud container node-pools create gpu-nodepool \
+#       --cluster=<cluster> \
+#       --node-taints=sku=gpu:NoSchedule \
+#       --node-labels=agentpool=gpu-nodepool \
+#       --accelerator=type=nvidia-tesla-t4,count=1

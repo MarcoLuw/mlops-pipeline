@@ -1,0 +1,56 @@
+# NVIDIA Device Plugin DaemonSet
+#
+# Required for Kubernetes to expose nvidia.com/gpu as a schedulable resource.
+# The device plugin runs on every GPU node and advertises available GPUs to
+# the kubelet so that GPU resource requests (set_gpu_limit) are honoured.
+#
+# Apply with:
+#
+#   kubectl apply -f nvidia-device-plugin.yaml
+#
+# The DaemonSet targets only GPU nodes via the toleration below, so it will
+# not run on CPU-only nodes.
+#
+# Source: https://github.com/NVIDIA/k8s-device-plugin
+# Version: v0.17.0 (update the image tag to match your CUDA driver version)
+
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nvidia-device-plugin-daemonset
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      name: nvidia-device-plugin-ds
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        name: nvidia-device-plugin-ds
+    spec:
+      # Only run on GPU nodes (tolerate the taint applied in gpu-node-taint.yaml)
+      tolerations:
+        - key: sku
+          operator: Equal
+          value: gpu
+          effect: NoSchedule
+      priorityClassName: system-node-critical
+      containers:
+        - name: nvidia-device-plugin-ctr
+          image: nvcr.io/nvidia/k8s-device-plugin:v0.17.0
+          env:
+            - name: FAIL_ON_INIT_ERROR
+              value: "false"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: device-plugin
+              mountPath: /var/lib/kubelet/device-plugins
+      volumes:
+        - name: device-plugin
+          hostPath:
+            path: /var/lib/kubelet/device-plugins

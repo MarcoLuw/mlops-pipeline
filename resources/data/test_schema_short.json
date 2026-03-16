@@ -1,0 +1,194 @@
+{
+    "name": "mlflow-v2-bsd",
+    "versions": [],
+    "platform": "",
+    "inputs": [
+        {
+            "name": "season",
+            "datatype": "INT64",
+            "shape": [
+                -1
+            ],
+            "parameters": {
+                "content_type": "np"
+            },
+            "data": [
+                1,
+                1,
+                1,
+                1,
+                1
+            ]
+        },
+        {
+            "name": "holiday",
+            "datatype": "INT64",
+            "shape": [
+                -1
+            ],
+            "parameters": {
+                "content_type": "np"
+            },
+            "data": [
+                0,
+                0,
+                0,
+                0,
+                0
+            ]
+        },
+        {
+            "name": "workingday",
+            "datatype": "INT64",
+            "shape": [
+                -1
+            ],
+            "parameters": {
+                "content_type": "np"
+            },
+            "data": [
+                1,
+                1,
+                1,
+                1,
+                1
+            ]
+        },
+        {
+            "name": "weather",
+            "datatype": "INT64",
+            "shape": [
+                -1
+            ],
+            "parameters": {
+                "content_type": "np"
+            },
+            "data": [
+                1,
+                1,
+                1,
+                1,
+                1
+            ]
+        },
+        {
+            "name": "temp",
+            "datatype": "FP64",
+            "shape": [
+                -1
+            ],
+            "parameters": {
+                "content_type": "np"
+            },
+            "data": [
+                10.66,
+                10.66,
+                10.66,
+                10.66,
+                10.66
+            ]
+        },
+        {
+            "name": "atemp",
+            "datatype": "FP64",
+            "shape": [
+                -1
+            ],
+            "parameters": {
+                "content_type": "np"
+            },
+            "data": [
+                11.365,
+                13.635,
+                13.635,
+                12.88,
+                12.88
+            ]
+        },
+        {
+            "name": "humidity",
+            "datatype": "INT64",
+            "shape": [
+                -1
+            ],
+            "parameters": {
+                "content_type": "np"
+            },
+            "data": [
+                56,
+                56,
+                56,
+                56,
+                56
+            ]
+        },
+        {
+            "name": "windspeed",
+            "datatype": "FP64",
+            "shape": [
+                -1
+            ],
+            "parameters": {
+                "content_type": "np"
+            },
+            "data": [
+                26.0027,
+                0.0,
+                0.0,
+                11.0014,
+                11.0014
+            ]
+        },
+        {
+            "name": "hour",
+            "datatype": "INT32",
+            "shape": [
+                -1
+            ],
+            "parameters": {
+                "content_type": "np"
+            },
+            "data": [
+                0,
+                1,
+                2,
+                3,
+                4
+            ]
+        },
+        {
+            "name": "weekday",
+            "datatype": "INT32",
+            "shape": [
+                -1
+            ],
+            "parameters": {
+                "content_type": "np"
+            },
+            "data": [
+                3,
+                3,
+                3,
+                3,
+                3
+            ]
+        },
+        {
+            "name": "month",
+            "datatype": "INT32",
+            "shape": [
+                -1
+            ],
+            "parameters": {
+                "content_type": "np"
+            },
+            "data": [
+                1,
+                1,
+                1,
+                1,
+                1
+            ]
+        }
+    ]
+}

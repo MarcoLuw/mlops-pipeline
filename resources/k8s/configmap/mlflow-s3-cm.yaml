@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mlflow-s3-cm
+  namespace: kubeflow-user-example-com
+data:
+  MLFLOW_TRACKING_URI: "http://43.200.50.207:5001/"
+  MLFLOW_EXPERIMENT: "bike-sharing-jenkins"
+  MLFLOW_REGISTERED_MODEL_NAME: "bike-sharing-model"
+  MLFLOW_ARTIFACT_PATH: "model"
+  MLFLOW_BUCKET_NAME: "lg-mlflow-compose-bucket"
+  S3_DATA_BUCKET: "lg-mlops-data-bucket"
+  S3_PROCESSED_KEY: "processed_data.pkl"
+  S3_PROCESSED_DATA: "full_processed_data.pkl"

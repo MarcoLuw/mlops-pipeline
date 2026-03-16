@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: s3-cm
+  namespace: kubeflow-user-example-com
+data:
+  S3_BUCKET: mlops-artifacts-andre
+  S3_DATA_KEY: train.csv

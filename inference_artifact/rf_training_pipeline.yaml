@@ -1,0 +1,1007 @@
+# PIPELINE DEFINITION
+# Name: bike-sharing-pipeline
+# Description: A pipeline to train and deploy a bike-sharing model using MLflow and KServe.
+# Inputs:
+#    aws_region: str [Default: 'ap-southeast-2']
+#    gitlab_url: str [Default: 'https://gitlab.com']
+#    kserve_namespace: str [Default: 'kubeflow-user-example-com']
+#    kserve_sa: str [Default: 'kserve-s3-sa']
+#    minio_host: str [Default: 'http://mlflow-minio.mlflow.svc.cluster.local:9000']
+#    mlflow_experiment_name: str [Default: 'rf-bike-training']
+#    mlflow_model_name: str [Default: 'rf-bike-sharing']
+#    mlflow_tracking_uri: str [Default: 'http://mlflow.mlflow.svc.cluster.local:5000']
+#    n_estimators: int [Default: 100.0]
+#    pub_mlflow_tracking_uri: str [Default: '']
+#    random_state: int [Default: 42.0]
+#    service_name: str [Default: 'rf-model-predictor']
+#    test_size: float [Default: 0.2]
+components:
+  comp-deploy-model-kserve:
+    executorLabel: exec-deploy-model-kserve
+    inputDefinitions:
+      artifacts:
+        mlflow_experiment_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+          description: Input dataset containing MLflow experiment data.
+        mlflow_model_deployment:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+          description: Input dataset containing MLflow model deployment data.
+      parameters:
+        gitlab_url:
+          description: GitLab repository URL for GitOps.
+          parameterType: STRING
+        kserve_namespace:
+          description: Namespace for KServe deployment.
+          parameterType: STRING
+        minio_host:
+          parameterType: STRING
+        sa:
+          description: Service account for KServe deployment.
+          parameterType: STRING
+        service_name:
+          description: Name of the KServe service.
+          parameterType: STRING
+  comp-download-data:
+    executorLabel: exec-download-data
+    inputDefinitions:
+      artifacts:
+        mlflow_experiment_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        aws_region:
+          defaultValue: ap-southeast-2
+          isOptional: true
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        output_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-evaluate-and-save-model:
+    executorLabel: exec-evaluate-and-save-model
+    inputDefinitions:
+      artifacts:
+        mlflow_experiment_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+          description: Input dataset containing MLflow experiment data.
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+          description: Input model to be evaluated.
+        test_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+          description: Input dataset containing test data.
+      parameters:
+        mlflow_model_name:
+          description: Name of the MLflow model.
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+        mlflow_model_deployment:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-prepare-data:
+    executorLabel: exec-prepare-data
+    inputDefinitions:
+      artifacts:
+        input_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        mlflow_experiment_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+          description: Input dataset containing MLflow experiment data.
+      parameters:
+        random_state:
+          parameterType: NUMBER_INTEGER
+        test_size:
+          parameterType: NUMBER_DOUBLE
+    outputDefinitions:
+      artifacts:
+        output_test_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        output_train_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-prepare-mlflow-env:
+    executorLabel: exec-prepare-mlflow-env
+    inputDefinitions:
+      parameters:
+        mlflow_experiment_name:
+          parameterType: STRING
+        mlflow_tracking_uri:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+        pub_mlflow_tracking_uri:
+          defaultValue: ''
+          isOptional: true
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        mlflow_experiment_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-train-model:
+    executorLabel: exec-train-model
+    inputDefinitions:
+      artifacts:
+        mlflow_experiment_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+          description: Input dataset containing MLflow experiment data.
+        train_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        n_estimators:
+          parameterType: NUMBER_INTEGER
+        random_state:
+          parameterType: NUMBER_INTEGER
+    outputDefinitions:
+      artifacts:
+        output_model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+deploymentSpec:
+  executors:
+    exec-deploy-model-kserve:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - deploy_model_kserve
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.12.1'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'kubernetes'\
+          \ 'kserve' 'mlflow' 'python-gitlab==5.6.0' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef deploy_model_kserve(\n    mlflow_experiment_data: Input[Dataset],\n\
+          \    mlflow_model_deployment: Input[Dataset],\n    kserve_namespace: str,\n\
+          \    service_name: str,\n    sa: str,\n    gitlab_url: str,\n    minio_host:\
+          \ str,\n):\n    \"\"\"\n    Deploys a model to KServe using GitOps approach.\n\
+          \    Args:\n        mlflow_experiment_data (Input[Dataset]): Input dataset\
+          \ containing MLflow experiment data.\n        mlflow_model_deployment (Input[Dataset]):\
+          \ Input dataset containing MLflow model deployment data.\n        kserve_namespace\
+          \ (str): Namespace for KServe deployment.\n        service_name (str): Name\
+          \ of the KServe service.\n        sa (str): Service account for KServe deployment.\n\
+          \        gitlab_url (str): GitLab repository URL for GitOps.\n    Returns:\n\
+          \        None\n    \"\"\"\n    import re\n    import time\n    import json\n\
+          \    import mlflow\n    import yaml\n    import gitlab\n    from git import\
+          \ Repo\n    import os\n    from datetime import datetime\n\n    gitlab_token\
+          \ = os.environ[\"GITLAB_TOKEN\"]\n\n    # Get mlflow data\n    with open(mlflow_model_deployment.path,\
+          \ \"r\") as f:\n        mlflow_model = json.load(f)\n\n    with open(mlflow_experiment_data.path,\
+          \ \"r\") as f:\n        mlflow_experiment_data = json.load(f)\n    if mlflow_experiment_data[\"\
+          mlflow_tracking_uri\"]:\n        mlflow.set_tracking_uri(mlflow_experiment_data[\"\
+          mlflow_tracking_uri\"])\n        mlflow.set_experiment(mlflow_experiment_data[\"\
+          experiment_name\"])\n\n    mf_model_version = mlflow_model[\"model_version\"\
+          ]\n    mf_model_name = mlflow_model[\"model_name\"]\n    mf_client = mlflow.tracking.MlflowClient()\n\
+          \    mf_model_version = mf_client.get_model_version(mf_model_name, mf_model_version)\n\
+          \    mf_model_source = mf_model_version.source\n    print(f\"-- MLflow Model\
+          \ Source: {mf_model_source} --\")\n\n    ## Mlflow tracking server without\
+          \ artifact proxy\n    # Azure Storage URL\n    # rule = r\"wasbs:\\/\\/(.+)@(.+)\\\
+          .blob\\.core\\.windows\\.net\\/(.+)\"\n    # container, account, path =\
+          \ re.match(rule, mf_model_source).groups()\n    # storage_uri = f\"https://{account}.blob.core.windows.net/{container}/{path}\"\
+          \n    # S3 Storage URL\n    # rule = r\"s3://([^/]+)/(.+)\"\n    # bucket,\
+          \ path = re.match(rule, mf_model_source).groups()\n    # storage_uri = f\"\
+          {minio_host}/{bucket}/{path}\"\n\n    # Mlflow tracking server with artifact\
+          \ proxy (--serve-artifacts)\n    # S3 Storage URL\n    # rule = r\"s3://([^/]+)/(.+)\"\
+          \n    # match = re.match(rule, mf_model_source)\n\n    # if not match:\n\
+          \    #     raise ValueError(f\"Invalid S3 URI format: {mf_model_source}\"\
+          )\n\n    # bucket, path = match.groups()\n    # storage_uri = f\"{minio_host}/{bucket}/{path}\"\
+          \n    storage_uri = mf_model_source\n    print(f\"-- Storage URI: {storage_uri}\
+          \ --\")\n\n    with mlflow.start_run(\n        parent_run_id=mlflow_experiment_data[\"\
+          parent_run_id\"], run_name=\"deploy_model_kserve\", nested=True\n    ) as\
+          \ run:\n        run_id = run.info.run_id\n        print(f\"MLflow Deploy\
+          \ Model Kserve Run ID: {run_id}\")\n\n        # Kubernetes\n        # kubernetes.config.load_incluster_config()\n\
+          \        # api_instance = client.CustomObjectsApi()\n        print(f\"--\
+          \ Storage URL for Model deployment: {storage_uri} --\")\n        # KServe\
+          \ InferenceService YAML\n        isvc = {\n            \"apiVersion\": \"\
+          serving.kserve.io/v1beta1\",\n            \"kind\": \"InferenceService\"\
+          ,\n            \"metadata\": {\n                \"name\": service_name,\n\
+          \                \"namespace\": kserve_namespace,\n                \"labels\"\
+          : {\n                    \"app.kubernetes.io/part-of\": \"kubeflow\",\n\
+          \                    \"model-name\": mlflow_model[\"model_name\"],\n   \
+          \                 \"model-version\": mlflow_model[\"model_version\"]\n \
+          \               },\n            },\n            \"spec\": {\n          \
+          \      \"predictor\": {\n                    \"serviceAccountName\": sa,\n\
+          \                    \"model\": {\n                        # kubeflow ship\
+          \ with mlserver using python 3.8, it is un-usable because\n            \
+          \            # mlflow log model with base python 3.9, so we have to change\
+          \ this\n                        \"image\": \"seldonio/mlserver:1.4.0\",\n\
+          \                        \"modelFormat\": {\n                          \
+          \  \"name\": \"mlflow\",\n                        },\n                 \
+          \       # mlflow must be used with protocol version 2\n                \
+          \        \"protocolVersion\": \"v2\",\n                        \"storageUri\"\
+          : storage_uri,\n                        \"resources\": {\n             \
+          \               \"requests\": {\"cpu\": \"100m\", \"memory\": \"1Gi\"},\n\
+          \                            \"limits\": {\"cpu\": \"1\", \"memory\": \"\
+          2Gi\"},\n                        },\n                    },\n          \
+          \      }\n            },\n        }\n\n        # Define git config and git\
+          \ creds\n        # Example format: gitlab_url = \"http://10.0.2.4/mlops-practice/mlops-kserve.git\"\
+          \n        gl_pattern = r\"https?://([^/]+)/(.+)/(.+)\\.git\"\n        match\
+          \ = re.match(gl_pattern, gitlab_url)\n        if match:\n            host\
+          \ = match.group(1)\n            group_name = match.group(2)\n          \
+          \  repo_name = match.group(3)\n        else:\n            raise ValueError(f\"\
+          Invalid Gitlab URL format: {gitlab_url}\")\n\n        git_username = \"\
+          kubeflow\"  # Since we use gitlab_token for authentication, username can\
+          \ be any name.\n        repo_dir = f\"/tmp/{repo_name}\"\n        protocol\
+          \ = \"https\" if gitlab_url.startswith(\"https://\") else \"http\"\n   \
+          \     auth_repo_url = f\"{protocol}://{git_username}:{gitlab_token}@{host}/{group_name}/{repo_name}.git\"\
+          \n\n        # Get feature branch unique name\n        now = datetime.now()\n\
+          \        feature_branch = f\"feature/update-inferenceservice-{service_name}-{now.strftime('%Y-%m-%d-%H-%M-%S')}\"\
+          \n\n        # git clone: gitops repo\n        if not os.path.exists(repo_dir):\n\
+          \            try:\n                print(f\"Git clone: Cloning repository\
+          \ from {gitlab_url}...\")\n                repo = Repo.clone_from(\n   \
+          \                 auth_repo_url,\n                    repo_dir,\n      \
+          \              allow_unsafe_protocols=True,\n                    allow_unsafe_options=True,\n\
+          \                )\n            except Exception as e:\n               \
+          \ raise ValueError(f\"-- Clone repo {gitlab_url} failed. -- \\n{e}\")\n\
+          \        else:\n            print(\"Repository already cloned, pulling latest\
+          \ changes...\")\n            repo = Repo(repo_dir)\n            repo.remotes.origin.pull()\n\
+          \n        try:\n            if feature_branch not in repo.heads:\n     \
+          \           repo.create_head(feature_branch)\n            repo.git.checkout(feature_branch)\n\
+          \            print(f\"Checked out feature branch: {feature_branch}\")\n\
+          \        except Exception as e:\n            raise ValueError(f\"-- Failed\
+          \ to create/checkout feature branch -- \\n{e}\")\n\n        # Generate temporary\
+          \ manifest\n        infer_path = os.path.join(\n            repo_dir, \"\
+          kserve-app/kustomize/base/inferenceservice.yaml\"\n        )\n        if\
+          \ not os.path.exists(infer_path):\n            print(f\"{infer_path} is\
+          \ not existed!\")\n\n        with open(infer_path, \"w\") as f:\n      \
+          \      yaml.dump(isvc, f, default_flow_style=False)\n        print(f\"Locally\
+          \ Updated '{infer_path}' with the InferenceService template.\")\n      \
+          \  print(\"-----------------------------\")\n\n        with open(infer_path,\
+          \ \"r\") as f:\n            contents = f.read()\n            print(\"Contents\
+          \ of the file:\")\n            print(contents)\n            print(\"-----------------------------\"\
+          )\n        try:\n            # Git repo config\n            repo.git.config(\n\
+          \                \"user.name\", \"Kubeflow Pipeline\"\n            )  #\
+          \ Set a name (e.g., Jenkins CI)\n            repo.git.config(\"user.email\"\
+          , \"pipeline@kubeflow.com\")  # Set an email\n            git_config = repo.git.config(\"\
+          --list\")\n            print(f\"Git Config: {git_config}\")\n          \
+          \  print(\"-----------------------------\")\n\n            # Git add\n \
+          \           status = repo.git.status()\n            print(f\"Git status:\
+          \ {status}\")\n            print(\"-----------------------------\")\n\n\
+          \            ## Get modified files\n            modified_files = [\n   \
+          \             item.a_path for item in repo.index.diff(None) if item.change_type\
+          \ == \"M\"\n            ]\n            print(\n                \"Modified\
+          \ files (not staged): \",\n                modified_files if modified_files\
+          \ else \"None\",\n            )\n            print(\"-----------------------------\"\
+          )\n\n            repo.git.add(modified_files)\n            print(\"Git add:\
+          \ Added inferenceservice.yaml to staging.\")\n            print(\"-----------------------------\"\
+          )\n\n            # Git commit\n            if repo.is_dirty():\n       \
+          \         commit_message = (\n                    \"Update inferenceservice.yaml\
+          \ with new InferenceService template\"\n                )\n            \
+          \    repo.git.commit(m=commit_message)\n                print(f\"Git commit:\
+          \ '{commit_message}'\")\n                print(\"-----------------------------\"\
+          )\n        except Exception as e:\n            raise ValueError(f\"Git commit\
+          \ failed: {e}\")\n\n        # Git push with credentials\n        try:\n\
+          \            remote = repo.remote(name=\"origin\")\n            remote_url\
+          \ = auth_repo_url\n            remote.set_url(remote_url)  # Set the URL\
+          \ with credentials\n            repo.git.push(remote_url)\n            print(f\"\
+          Git push: Changes are pushed to {remote.name}.\")\n            print(\"\
+          -----------------------------\")\n        except Exception as e:\n     \
+          \       raise ValueError(f\"Git push failed\")\n\n        # Gitlab construction\n\
+          \        # Gitlab authentication using PAT\n        try:\n            gl\
+          \ = gitlab.Gitlab(url=f\"{protocol}://{host}\", private_token=gitlab_token)\n\
+          \            gl.auth()\n        except Exception as e:\n            raise\
+          \ ValueError(f\"GitLab authentication failed!\")\n\n        # Get project\
+          \ for creating merge request\n        groups = gl.groups.list()\n      \
+          \  for g in groups:\n            if g.name == group_name:\n            \
+          \    group = g\n                print(f\"--- Group Name: {g.name} ---\"\
+          )\n                break\n\n        projects = group.projects.list()\n \
+          \       for p in projects:\n            if p.name == repo_name:\n      \
+          \          project = gl.projects.get(p.id)\n                print(f\"---\
+          \ Project Name: {p.name} ---\")\n                break\n\n        # Create\
+          \ merge request\n        try:\n            description = f\"\"\"\n     \
+          \                   ## Overview\n                        Auto-generated\
+          \ MR description.\n\n                        ## Changes\n              \
+          \          - {commit_message}\n\n                        ## How to Test\n\
+          \                        - [ ] Review the code\n                       \
+          \ - [ ] Run related tests\n            \"\"\"\n            mr = project.mergerequests.create(\n\
+          \                {\n                    \"source_branch\": feature_branch,\n\
+          \                    \"target_branch\": \"main\",\n                    \"\
+          title\": \"Merge request for Inference Service\",\n                    \"\
+          description\": description,\n                }\n            )\n        except\
+          \ Exception as e:\n            print(f\"Create merge request failed!!\"\
+          )\n            raise (e)\n        else:\n            print(f\"--- Merge\
+          \ Request: --- \\nMerge ID: {mr.iid}\")\n\n        # Mlflow logging kserve\
+          \ information\n        mlflow.log_param(\"InferenceService\", service_name)\n\
+          \        mlflow.log_param(\"Gitlab URL\", gitlab_url)\n        mlflow.log_param(\"\
+          storage_uri\", storage_uri)\n        mlflow.log_param(\"model_name\", mf_model_name)\n\
+          \        mlflow.log_param(\"model_version\", mf_model_version)\n\n"
+        image: python:3.9
+    exec-download-data:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - download_data
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.12.1'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'pandas' 'boto3'\
+          \ 'mlflow' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef download_data(\n    output_data: Output[Dataset],\n    mlflow_experiment_data:\
+          \ Input[Dataset],\n    aws_region: str = \"ap-southeast-2\",\n):\n    import\
+          \ boto3\n    import pandas as pd\n    import json\n    import os\n    import\
+          \ mlflow\n    \"\"\"\n        Download data from S3 bucket.\n        Args:\n\
+          \            output_data (Output[Dataset]): Output dataset to store the\
+          \ processed data.\n            mlflow_experiment_data (Input[Dataset]):\
+          \ Input dataset containing MLflow experiment data.\n            aws_region\
+          \ (str): AWS region for S3 bucket.\n        Returns:\n            None\n\
+          \    \"\"\"\n\n    # Get AWS credentials and S3 bucket info from environment\
+          \ variables\n    aws_access_key_id = os.environ['AWS_ACCESS_KEY_ID']\n \
+          \   aws_secret_access_key = os.environ['AWS_SECRET_ACCESS_KEY']\n    s3_bucket\
+          \ = os.environ['S3_BUCKET']\n    s3_data_key = os.environ[\"S3_DATA_KEY\"\
+          ]\n\n    # Initialize S3 client for AWS S3 (no endpoint_url needed)\n  \
+          \  s3 = boto3.client(\n        's3',\n        aws_access_key_id=aws_access_key_id,\n\
+          \        aws_secret_access_key=aws_secret_access_key,\n        region_name=aws_region\n\
+          \    )\n\n\n    # Get mlflow experiment data\n    with open(mlflow_experiment_data.path,\
+          \ \"r\") as f:\n        mlflow_experiment_data = json.load(f)\n\n    if\
+          \ mlflow_experiment_data[\"mlflow_tracking_uri\"]:\n        mlflow.set_tracking_uri(mlflow_experiment_data[\"\
+          mlflow_tracking_uri\"])\n        mlflow.set_experiment(mlflow_experiment_data[\"\
+          experiment_name\"])\n\n    # Start MLflow run\n    with mlflow.start_run(\n\
+          \        parent_run_id=mlflow_experiment_data[\"parent_run_id\"], run_name=\"\
+          download_data\", nested=True\n    ) as run:\n        run_id = run.info.run_id\n\
+          \        print(f\"-- MLflow Data Download Run ID: {run_id} --\")\n\n   \
+          \     # Save data to output path\n        with open(output_data.path, \"\
+          wb\") as f:\n            obj = s3.get_object(Bucket=s3_bucket, Key=s3_data_key)\n\
+          \            # df = pd.read_csv(obj['Body'])\n            # df.to_csv(f,\
+          \ index=False)\n            f.write(obj['Body'].read())\n\n        data_df\
+          \ = pd.read_csv(output_data.path)\n        mlflow.log_param(\"data_shape\"\
+          , str(data_df.shape))\n        mlflow.log_param(\"columns\", str(list(data_df.columns)))\n\
+          \        mlflow.log_param(\"bucket_name\", s3_bucket)\n\n        print(f\"\
+          -- Data Download Completed: {output_data.path} --\")\n\n"
+        image: python:3.9
+    exec-evaluate-and-save-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - evaluate_and_save_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.12.1'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'pandas' 'scikit-learn==1.3.2'\
+          \ 'joblib' 'mlflow' 'matplotlib' 'seaborn' 'boto3' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef evaluate_and_save_model(\n    mlflow_model_name: Optional[str],\n\
+          \    model: Input[Model],\n    mlflow_experiment_data: Input[Dataset],\n\
+          \    test_data: Input[Dataset],\n    metrics: Output[Metrics],\n    mlflow_model_deployment:\
+          \ Output[Dataset],\n):\n    \"\"\"\n    This function evaluates the model\
+          \ using the test data and logs the evaluation metrics and plots to MLflow.\n\
+          \    Args:\n        model (Input[Model]): Input model to be evaluated.\n\
+          \        mlflow_experiment_data (Input[Dataset]): Input dataset containing\
+          \ MLflow experiment data.\n        test_data (Input[Dataset]): Input dataset\
+          \ containing test data.\n        metrics (Output[Metrics]): Output dataset\
+          \ to store the evaluation metrics.\n        mlflow_model_deployment (Output[Dataset]):\
+          \ Output dataset to store the MLflow model deployment information.\n   \
+          \     evaluation_plots (Output[Dataset]): Output dataset to store the evaluation\
+          \ plots.\n        mlflow_model_name (Optional[str]): Name of the MLflow\
+          \ model.\n    Returns:\n        None\n    \"\"\"\n    import pandas as pd\n\
+          \    import joblib\n    import json\n    import os\n    import tempfile\n\
+          \    import mlflow\n    from mlflow.models.model import ModelInfo\n    import\
+          \ matplotlib.pyplot as plt\n    import seaborn as sns\n    from sklearn.metrics\
+          \ import mean_squared_error, mean_absolute_error, r2_score\n\n    # Load\
+          \ Model\n    rf_model = joblib.load(model.path)\n\n    # Evaluate Model\n\
+          \    test_data = pd.read_csv(test_data.path)\n    y_test = test_data.iloc[:,\
+          \ 0]\n    x_test = test_data.iloc[:, 1:]\n\n    y_pred = rf_model.predict(x_test)\n\
+          \n    # Evaluate metrics\n    mse = mean_squared_error(y_test, y_pred)\n\
+          \    mae = mean_absolute_error(y_test, y_pred)\n    r2 = r2_score(y_test,\
+          \ y_pred)\n    metrics_dict = {\n        \"mse\": float(mse),\n        \"\
+          mae\": float(mae),\n        \"r2\": float(r2),\n    }\n\n    with open(metrics.path,\
+          \ \"w\") as f:\n        json.dump(metrics_dict, f)\n\n    print(f\"-- Model\
+          \ Evaluation Completed - MSE: {mse}, MAE: {mae}, R2: {r2} --\")\n\n    #\
+          \ Get mlflow experiment data\n    with open(mlflow_experiment_data.path,\
+          \ \"r\") as f:\n        mlflow_experiment_data = json.load(f)\n    if mlflow_experiment_data[\"\
+          mlflow_tracking_uri\"]:\n        mlflow.set_tracking_uri(mlflow_experiment_data[\"\
+          mlflow_tracking_uri\"])\n        mlflow.set_experiment(mlflow_experiment_data[\"\
+          experiment_name\"])\n\n    with mlflow.start_run(\n        parent_run_id=mlflow_experiment_data[\"\
+          parent_run_id\"], run_name=\"evaluate_and_save_model\", nested=True\n  \
+          \  ) as run:\n        run_id = run.info.run_id\n        print(f\"MLflow\
+          \ Evaluate and Save Model Run ID: {run_id}\")\n\n        # Model signature\n\
+          \        signature = mlflow.models.infer_signature(x_test, y_pred)\n\n \
+          \       # Mlflow metrics log and model register\n        # MLflow\uC5D0\
+          \ \uBAA8\uB378 \uB85C\uAE45\n        mlflow.log_metric(\"r_squared\", float(r2))\n\
+          \        mlflow.log_metric(\"mse\", float(mse))\n        mlflow.log_metric(\"\
+          mae\", float(mae))\n        print(f\"-- MLflow log metrics completed! --\"\
+          )\n\n        model_artifact_path = (\n            \"model\"  # run can contain\
+          \ multiple model log, with different path\n        )\n        model_info:\
+          \ ModelInfo = mlflow.sklearn.log_model(\n            sk_model=rf_model,\n\
+          \            artifact_path=model_artifact_path,\n            registered_model_name=mlflow_model_name,\n\
+          \            signature=signature,\n        )\n\n        model_uri = model_info.model_uri\n\
+          \        model_uuid = model_info.model_uuid\n        registered_model_version\
+          \ = model_info.registered_model_version\n        with open(mlflow_model_deployment.path,\
+          \ \"w\") as f:\n            json.dump(\n                {\n            \
+          \        # from config\n                    \"model_name\": mlflow_model_name,\n\
+          \                    \"model_artifact_path\": model_artifact_path,\n   \
+          \                 # from mlflow\n                    \"model_uri\": model_uri,\n\
+          \                    \"model_uuid\": model_uuid,\n                    \"\
+          model_version\": registered_model_version,\n                },\n       \
+          \         f,\n            )\n        print(f\"-- MLflow log model completed!\
+          \ --\")\n        print(\n            f\"Model URI: {model_uri}, \\nModel\
+          \ UUID: {model_uuid}\"\n        )\n\n        # Generate regression evaluation\
+          \ plots:\n        plot_dir = os.path.join(os.getcwd(), \"plots\")\n    \
+          \    if not os.path.exists(plot_dir):\n            os.mkdir(plot_dir)\n\n\
+          \        # 1. Actual vs Predicted\n        plt.figure(figsize=(6, 6))\n\
+          \        plt.scatter(y_test, y_pred, alpha=0.5)\n        plt.xlabel(\"Actual\"\
+          )\n        plt.ylabel(\"Predicted\")\n        plt.title(\"Actual vs Predicted\"\
+          )\n        plt.plot(\n            [y_test.min(), y_test.max()],\n      \
+          \      [y_test.min(), y_test.max()],\n            color=\"red\",\n     \
+          \       linestyle=\"--\",\n        )\n        actual_vs_pred_path = os.path.join(plot_dir,\
+          \ \"actual_vs_predicted.png\")\n        plt.savefig(actual_vs_pred_path)\n\
+          \        plt.close()\n\n        # 2. Residuals Plot\n        residuals =\
+          \ y_test - y_pred\n        plt.figure(figsize=(6, 4))\n        sns.histplot(residuals,\
+          \ kde=True)\n        plt.title(\"Residuals Distribution\")\n        plt.xlabel(\"\
+          Residual\")\n        residuals_path = os.path.join(plot_dir, \"residuals_distribution.png\"\
+          )\n        plt.savefig(residuals_path)\n        plt.close()\n\n        #\
+          \ Mlflow artifact log\n        # mlflow.log_artifact(actual_vs_pred_path,\
+          \ artifact_path=\"plots\")\n        # mlflow.log_artifact(residuals_path,\
+          \ artifact_path=\"plots\")\n        mlflow.log_artifact(plot_dir, artifact_path=\"\
+          plots\")\n\n        artifact_rel_path = [\n            os.path.join(\"plots\"\
+          , os.path.basename(artifact_name))\n            for artifact_name in [actual_vs_pred_path,\
+          \ residuals_path]\n        ]\n        print(f\"-- MLflow log artifacts completed!\
+          \ --\")\n        print(f\"Artifact info: \\n{artifact_rel_path}\")\n\n"
+        image: python:3.9
+    exec-prepare-data:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - prepare_data
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.12.1'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'pandas' 'scikit-learn==1.3.2'\
+          \ 'numpy==1.24.3' 'joblib' 'mlflow' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef prepare_data(\n    input_data: Input[Dataset],\n    mlflow_experiment_data:\
+          \ Input[Dataset],\n    output_train_data: Output[Dataset],\n    output_test_data:\
+          \ Output[Dataset],\n    test_size: float,\n    random_state: int,\n):\n\
+          \    \"\"\"\n    This function is to prepare data for training and testing\n\
+          \    Args:\n        output_data (Input[Dataset]): Input dataset to store\
+          \ the processed data.\n        mlflow_experiment_data (Input[Dataset]):\
+          \ Input dataset containing MLflow experiment data.\n        output_train_data\
+          \ (Output[Dataset]): Output dataset to store the training data.\n      \
+          \  output_test_data (Output[Dataset]): Output dataset to store the testing\
+          \ data.\n    Returns:\n        None\n    \"\"\"\n\n    from sklearn.model_selection\
+          \ import train_test_split\n    import pandas as pd\n    import mlflow\n\
+          \    import json\n\n    # Read input data\n    df = pd.read_csv(input_data.path)\n\
+          \n    # Get mlflow experiment data\n    with open(mlflow_experiment_data.path,\
+          \ \"r\") as f:\n        mlflow_experiment_data = json.load(f)\n\n    if\
+          \ mlflow_experiment_data[\"mlflow_tracking_uri\"]:\n        mlflow.set_tracking_uri(mlflow_experiment_data[\"\
+          mlflow_tracking_uri\"])\n        mlflow.set_experiment(mlflow_experiment_data[\"\
+          experiment_name\"])\n\n    # Start MLflow run\n    with mlflow.start_run(\n\
+          \        parent_run_id=mlflow_experiment_data[\"parent_run_id\"], run_name=\"\
+          prepare_data\", nested=True\n    ) as run:\n        run_id = run.info.run_id\n\
+          \        print(f\"-- MLflow Prepare Data Run ID: {run_id} --\")\n\n    \
+          \    ## Feature Engineering\n        df['datetime'] = pd.to_datetime(df['datetime'])\n\
+          \        df['hour'] = df['datetime'].dt.hour\n        df['weekday'] = df['datetime'].dt.weekday\n\
+          \        df['month'] = df['datetime'].dt.month\n        df = df.drop(columns=[\"\
+          datetime\", \"casual\", \"registered\"])\n\n        # Data split\n     \
+          \   x = df.drop(columns=[\"count\"])\n        y = df[\"count\"]\n      \
+          \  x_train, x_test, y_train, y_test = train_test_split(\n            x,\
+          \ y, test_size=test_size, random_state=random_state\n        )\n\n     \
+          \   train_data = pd.concat([y_train, x_train], axis=1)\n        train_data.to_csv(output_train_data.path,\
+          \ index=False)\n        test_data = pd.concat([y_test, x_test], axis=1)\n\
+          \        test_data.to_csv(output_test_data.path, index=False)\n\n      \
+          \  # Log parameters\n        mlflow.log_param(\"train_data_shape\", str(train_data.shape))\n\
+          \        mlflow.log_param(\"test_data_shape\", str(test_data.shape))\n \
+          \       mlflow.log_param(\"test_size\", test_size)\n        mlflow.log_param(\"\
+          random_state\", random_state)\n\n"
+        image: python:3.9
+    exec-prepare-mlflow-env:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - prepare_mlflow_env
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.12.1'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'mlflow' &&\
+          \ \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef prepare_mlflow_env(\n    mlflow_experiment_name: str,\n    mlflow_experiment_data:\
+          \ Output[Dataset],\n    mlflow_tracking_uri: str = \"\",\n    pub_mlflow_tracking_uri:\
+          \ str = \"\",\n):\n    import mlflow\n    import json\n\n    \"\"\"\n  \
+          \  This function is to prepare MLflow environment for tracking\n    Args:\n\
+          \        mlflow_experiment_name (str): MLflow experiment name.\n       \
+          \ mlflow_experiment_data (Output[Dataset]): Output dataset to store the\
+          \ MLflow experiment data.\n        mlflow_tracking_uri (str): MLflow tracking\
+          \ URI.\n        pub_mlflow_tracking_uri (str): Public MLflow tracking URI.\n\
+          \    Returns:\n        None\n    \"\"\"\n\n    if mlflow_tracking_uri:\n\
+          \        mlflow.set_tracking_uri(mlflow_tracking_uri)\n        mlflow.set_experiment(mlflow_experiment_name)\n\
+          \n    with mlflow.start_run() as parent_run:\n        parent_run_id = parent_run.info.run_id\n\
+          \        print(f\"Parent Run ID: {parent_run_id}\")\n\n        with open(mlflow_experiment_data.path,\
+          \ \"w\") as f:\n            json.dump(\n                {\n            \
+          \        \"parent_run_id\": parent_run_id,\n                    \"experiment_name\"\
+          : mlflow_experiment_name,\n                    \"mlflow_tracking_uri\":\
+          \ mlflow_tracking_uri,\n                    \"pub_mlflow_tracking_uri\"\
+          : pub_mlflow_tracking_uri,\n                },\n                f,\n   \
+          \         )\n\n        print(f\"Completed Parent Run Generation: {mlflow_experiment_data.path}\"\
+          )\n\n"
+        image: python:3.9
+    exec-train-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.12.1'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'pandas' 'scikit-learn==1.3.2'\
+          \ 'numpy==1.24.3' 'joblib' 'mlflow' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_model(\n    train_data: Input[Dataset],\n    output_model:\
+          \ Output[Model],\n    mlflow_experiment_data: Input[Dataset],\n    random_state:\
+          \ int,\n    n_estimators: int,\n):\n    \"\"\"\n        Train the model\
+          \ using the input data and log the model to MLflow.\n        Args:\n   \
+          \         input_data (Input[Dataset]): Input dataset containing the training\
+          \ data.\n            output_model (Output[Dataset]): Output dataset to store\
+          \ the trained model.\n            mlflow_experiment_data (Input[Dataset]):\
+          \ Input dataset containing MLflow experiment data.\n        Returns:\n \
+          \           None\n    \"\"\"\n\n    import pandas as pd\n    import joblib\n\
+          \    import mlflow\n    import json\n    from sklearn.ensemble import RandomForestRegressor\n\
+          \n\n    # Train data\n    train_data = pd.read_csv(train_data.path)\n  \
+          \  y_train = train_data.iloc[:, 0]\n    x_train = train_data.iloc[:, 1:]\n\
+          \n    # Get mlflow experiment data\n    with open(mlflow_experiment_data.path,\
+          \ \"r\") as f:\n        mlflow_experiment_data = json.load(f)\n    if mlflow_experiment_data[\"\
+          mlflow_tracking_uri\"]:\n        mlflow.set_tracking_uri(mlflow_experiment_data[\"\
+          mlflow_tracking_uri\"])\n        mlflow.set_experiment(mlflow_experiment_data[\"\
+          experiment_name\"])\n\n    # Start MLflow run\n    with mlflow.start_run(\n\
+          \        parent_run_id=mlflow_experiment_data[\"parent_run_id\"], run_name=\"\
+          train_model\", nested=True\n    ) as run:\n        run_id = run.info.run_id\n\
+          \        print(f\"-- MLflow Train Model Run ID: {run_id} --\")\n\n     \
+          \   # Model training\n        model = RandomForestRegressor(n_estimators=n_estimators,\
+          \ random_state=random_state, verbose=1)\n        model.fit(x_train, y_train)\n\
+          \n        # Save model to output path\n        joblib.dump(model, output_model.path)\n\
+          \n        # Log parameters\n        mlflow.log_param(\"n_estimators\", n_estimators)\n\
+          \        mlflow.log_param(\"random_state\", random_state)\n        mlflow.log_param(\"\
+          train_data_shape\", str(train_data.shape))\n        mlflow.log_param(\"\
+          train_samples\", train_data.shape[0])\n        mlflow.log_param(\"train_features\"\
+          , train_data.shape[1])\n\n"
+        image: python:3.9
+pipelineInfo:
+  description: A pipeline to train and deploy a bike-sharing model using MLflow and
+    KServe.
+  name: bike-sharing-pipeline
+root:
+  dag:
+    tasks:
+      deploy-model-kserve:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-deploy-model-kserve
+        dependentTasks:
+        - evaluate-and-save-model
+        - prepare-mlflow-env
+        inputs:
+          artifacts:
+            mlflow_experiment_data:
+              taskOutputArtifact:
+                outputArtifactKey: mlflow_experiment_data
+                producerTask: prepare-mlflow-env
+            mlflow_model_deployment:
+              taskOutputArtifact:
+                outputArtifactKey: mlflow_model_deployment
+                producerTask: evaluate-and-save-model
+          parameters:
+            gitlab_url:
+              componentInputParameter: gitlab_url
+            kserve_namespace:
+              componentInputParameter: kserve_namespace
+            minio_host:
+              componentInputParameter: minio_host
+            sa:
+              componentInputParameter: kserve_sa
+            service_name:
+              componentInputParameter: service_name
+        taskInfo:
+          name: deploy-model-kserve
+      download-data:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-download-data
+        dependentTasks:
+        - prepare-mlflow-env
+        inputs:
+          artifacts:
+            mlflow_experiment_data:
+              taskOutputArtifact:
+                outputArtifactKey: mlflow_experiment_data
+                producerTask: prepare-mlflow-env
+          parameters:
+            aws_region:
+              componentInputParameter: aws_region
+        taskInfo:
+          name: download-data
+      evaluate-and-save-model:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-evaluate-and-save-model
+        dependentTasks:
+        - prepare-data
+        - prepare-mlflow-env
+        - train-model
+        inputs:
+          artifacts:
+            mlflow_experiment_data:
+              taskOutputArtifact:
+                outputArtifactKey: mlflow_experiment_data
+                producerTask: prepare-mlflow-env
+            model:
+              taskOutputArtifact:
+                outputArtifactKey: output_model
+                producerTask: train-model
+            test_data:
+              taskOutputArtifact:
+                outputArtifactKey: output_test_data
+                producerTask: prepare-data
+          parameters:
+            mlflow_model_name:
+              componentInputParameter: mlflow_model_name
+        taskInfo:
+          name: evaluate-and-save-model
+      prepare-data:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-prepare-data
+        dependentTasks:
+        - download-data
+        - prepare-mlflow-env
+        inputs:
+          artifacts:
+            input_data:
+              taskOutputArtifact:
+                outputArtifactKey: output_data
+                producerTask: download-data
+            mlflow_experiment_data:
+              taskOutputArtifact:
+                outputArtifactKey: mlflow_experiment_data
+                producerTask: prepare-mlflow-env
+          parameters:
+            random_state:
+              componentInputParameter: random_state
+            test_size:
+              componentInputParameter: test_size
+        taskInfo:
+          name: prepare-data
+      prepare-mlflow-env:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-prepare-mlflow-env
+        inputs:
+          parameters:
+            mlflow_experiment_name:
+              componentInputParameter: mlflow_experiment_name
+            mlflow_tracking_uri:
+              componentInputParameter: mlflow_tracking_uri
+            pub_mlflow_tracking_uri:
+              componentInputParameter: pub_mlflow_tracking_uri
+        taskInfo:
+          name: prepare-mlflow-env
+      train-model:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-train-model
+        dependentTasks:
+        - prepare-data
+        - prepare-mlflow-env
+        inputs:
+          artifacts:
+            mlflow_experiment_data:
+              taskOutputArtifact:
+                outputArtifactKey: mlflow_experiment_data
+                producerTask: prepare-mlflow-env
+            train_data:
+              taskOutputArtifact:
+                outputArtifactKey: output_train_data
+                producerTask: prepare-data
+          parameters:
+            n_estimators:
+              componentInputParameter: n_estimators
+            random_state:
+              componentInputParameter: random_state
+        taskInfo:
+          name: train-model
+  inputDefinitions:
+    parameters:
+      aws_region:
+        defaultValue: ap-southeast-2
+        isOptional: true
+        parameterType: STRING
+      gitlab_url:
+        defaultValue: https://gitlab.com
+        isOptional: true
+        parameterType: STRING
+      kserve_namespace:
+        defaultValue: kubeflow-user-example-com
+        isOptional: true
+        parameterType: STRING
+      kserve_sa:
+        defaultValue: kserve-s3-sa
+        isOptional: true
+        parameterType: STRING
+      minio_host:
+        defaultValue: http://mlflow-minio.mlflow.svc.cluster.local:9000
+        isOptional: true
+        parameterType: STRING
+      mlflow_experiment_name:
+        defaultValue: rf-bike-training
+        isOptional: true
+        parameterType: STRING
+      mlflow_model_name:
+        defaultValue: rf-bike-sharing
+        isOptional: true
+        parameterType: STRING
+      mlflow_tracking_uri:
+        defaultValue: http://mlflow.mlflow.svc.cluster.local:5000
+        isOptional: true
+        parameterType: STRING
+      n_estimators:
+        defaultValue: 100.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      pub_mlflow_tracking_uri:
+        defaultValue: ''
+        isOptional: true
+        parameterType: STRING
+      random_state:
+        defaultValue: 42.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      service_name:
+        defaultValue: rf-model-predictor
+        isOptional: true
+        parameterType: STRING
+      test_size:
+        defaultValue: 0.2
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.12.1
+---
+platforms:
+  kubernetes:
+    deploymentSpec:
+      executors:
+        exec-deploy-model-kserve:
+          configMapAsEnv:
+          - configMapName: s3-cm
+            keyToEnv:
+            - configMapKey: S3_BUCKET
+              envVar: S3_BUCKET
+            - configMapKey: S3_DATA_KEY
+              envVar: S3_DATA_KEY
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: GITLAB_TOKEN
+              secretKey: GITLAB_TOKEN
+            - envVar: AWS_REGION
+              secretKey: AWS_REGION
+            secretName: s3-credentials
+        exec-download-data:
+          configMapAsEnv:
+          - configMapName: s3-cm
+            keyToEnv:
+            - configMapKey: S3_BUCKET
+              envVar: S3_BUCKET
+            - configMapKey: S3_DATA_KEY
+              envVar: S3_DATA_KEY
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: GITLAB_TOKEN
+              secretKey: GITLAB_TOKEN
+            - envVar: AWS_REGION
+              secretKey: AWS_REGION
+            secretName: s3-credentials
+        exec-evaluate-and-save-model:
+          configMapAsEnv:
+          - configMapName: s3-cm
+            keyToEnv:
+            - configMapKey: S3_BUCKET
+              envVar: S3_BUCKET
+            - configMapKey: S3_DATA_KEY
+              envVar: S3_DATA_KEY
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: GITLAB_TOKEN
+              secretKey: GITLAB_TOKEN
+            - envVar: AWS_REGION
+              secretKey: AWS_REGION
+            secretName: s3-credentials
+        exec-prepare-data:
+          configMapAsEnv:
+          - configMapName: s3-cm
+            keyToEnv:
+            - configMapKey: S3_BUCKET
+              envVar: S3_BUCKET
+            - configMapKey: S3_DATA_KEY
+              envVar: S3_DATA_KEY
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: GITLAB_TOKEN
+              secretKey: GITLAB_TOKEN
+            - envVar: AWS_REGION
+              secretKey: AWS_REGION
+            secretName: s3-credentials
+        exec-prepare-mlflow-env:
+          configMapAsEnv:
+          - configMapName: s3-cm
+            keyToEnv:
+            - configMapKey: S3_BUCKET
+              envVar: S3_BUCKET
+            - configMapKey: S3_DATA_KEY
+              envVar: S3_DATA_KEY
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: GITLAB_TOKEN
+              secretKey: GITLAB_TOKEN
+            - envVar: AWS_REGION
+              secretKey: AWS_REGION
+            secretName: s3-credentials
+        exec-train-model:
+          configMapAsEnv:
+          - configMapName: s3-cm
+            keyToEnv:
+            - configMapKey: S3_BUCKET
+              envVar: S3_BUCKET
+            - configMapKey: S3_DATA_KEY
+              envVar: S3_DATA_KEY
+          secretAsEnv:
+          - keyToEnv:
+            - envVar: AWS_ACCESS_KEY_ID
+              secretKey: AWS_ACCESS_KEY_ID
+            - envVar: AWS_SECRET_ACCESS_KEY
+              secretKey: AWS_SECRET_ACCESS_KEY
+            - envVar: GITLAB_TOKEN
+              secretKey: GITLAB_TOKEN
+            - envVar: AWS_REGION
+              secretKey: AWS_REGION
+            secretName: s3-credentials

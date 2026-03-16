@@ -1,0 +1,17 @@
+# This template is used to create namespace which is:
+#   - managed by kubeflow
+#   - owner: user@example.com
+#   - serving endpoint for kserve inference service
+#   ==> Can be view on kubeflow UI under user@example.com profile
+apiVersion: v1
+kind: Namespace
+metadata:
+  annotations:
+    owner: user@example.com
+  labels:
+    app.kubernetes.io/part-of: kubeflow-profile     # make gitops ns to be a kubeflow-managed ns
+    # serving.kubeflow.org/inferenceservice: enabled
+  name: kserve-test
+# spec:
+#   finalizers:
+#   - kubernetes
